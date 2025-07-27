@@ -19,15 +19,27 @@ use std::{
     time::Duration,
 };
 
-fn main() -> notify::Result<()> {
+use reqwest::blocking::Client;
+
+use serde::Serialize;
+
+#[derive(Serialize)]
+struct WebhookPayload<'a> {
+    content: &'a str,
+}
+
+fn main() {
+    let client = Client::new();
+
+    let webhook_url = "";
+
     let (tx, rx) = channel();
-    let mut watcher = recommended_watcher(tx)?;
-    watcher.watch(Path::new("./test.log"), RecursiveMode::NonRecursive)?;
+    let mut watcher = recommended_watcher(tx).unwrap();
+    watcher.watch(Path::new("./test.log"), RecursiveMode::NonRecursive).unwrap();
 
     let file = File::open("./test.log").unwrap();
     let mut reader = BufReader::new(file);
     reader.seek(SeekFrom::End(0)).unwrap();
-
 
     let mut buf = String::new();
 
@@ -39,7 +51,9 @@ fn main() -> notify::Result<()> {
 
                     while buf.len() > 0 {
                         let end = buf.len().min(2000);
-                        print!("{}", buf.drain(..end).collect::<String>());
+                        let _ = client.post(webhook_url)
+                            .json(&WebhookPayload { content: &buf.drain(..end).collect::<String>() })
+                            .send();
                         thread::sleep(Duration::from_secs(1));
                     }
                 },
