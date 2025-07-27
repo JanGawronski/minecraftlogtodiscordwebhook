@@ -65,8 +65,22 @@ fn main() {
     let client = Client::new();
 
     let (tx, rx) = channel();
-    let mut watcher = recommended_watcher(tx).unwrap();
-    watcher.watch(Path::new(log_file), RecursiveMode::NonRecursive).unwrap();
+
+    let mut watcher = match recommended_watcher(tx) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("Error creating watcher: {}", e);
+            return;
+        }
+    };
+
+    match watcher.watch(Path::new(log_file), RecursiveMode::NonRecursive) {
+        Ok(_) => {},
+        Err(e) => {
+            eprintln!("Error setting up watcher: {}", e);
+            return;
+        }
+    }
 
     let file = match File::open(log_file) {
         Ok(f) => f,
@@ -75,6 +89,7 @@ fn main() {
             return;
         }
     };
+    
     let mut reader = BufReader::new(file);
     reader.seek(SeekFrom::End(0)).unwrap();
 
@@ -88,9 +103,17 @@ fn main() {
 
                     while buf.len() > 0 {
                         let end = buf.len().min(2000);
-                        let _ = client.post(webhook_url)
+                        
+                        match client.post(webhook_url)
                             .json(&WebhookPayload { content: &buf.drain(..end).collect::<String>(), username: username, avatar_url: avatar_url })
-                            .send();
+                            .send() {
+                            Ok(response) => {
+                                if response.status().is_client_error() || response.status().is_server_error() {
+                                    eprintln!("Failed to send message: {}", response.status());
+                                }
+                            },
+                            Err(e) => eprintln!("Error sending message: {}", e),
+                        }
                         thread::sleep(Duration::from_secs(1));
                     }
                 },
