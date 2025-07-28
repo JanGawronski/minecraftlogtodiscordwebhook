@@ -24,7 +24,7 @@ use std::{
     time::Duration,
 };
 
-use reqwest::blocking::Client;
+use reqwest::Client;
 
 use regex::Regex;
 
@@ -71,9 +71,13 @@ async fn main() {
         }
     };
 
-    let _ = config.servers.into_iter().map(|server| {
-        tokio::spawn(main_loop(server))
-    }).collect::<Vec<_>>();
+    let handles: Vec<_> = config.servers.into_iter()
+        .map(|server| tokio::spawn(main_loop(server)))
+        .collect();
+
+    for handle in handles {
+        let _ = handle.await;
+    }
 }
 
 async fn main_loop(server: Server) {
@@ -120,7 +124,8 @@ async fn main_loop(server: Server) {
 
                         match client.post(&server.chat_webhook_url)
                             .json(&WebhookPayload { content: &message, username: &nick, avatar_url: format!("https://www.mc-heads.net/avatar/{}", &nick).as_str() })
-                            .send() {
+                            .send()
+                            .await {
                             Ok(response) => {
                                 if response.status().is_client_error() || response.status().is_server_error() {
                                     eprintln!("Failed to send message: {}", response.status());
@@ -136,7 +141,8 @@ async fn main_loop(server: Server) {
                         
                         match client.post(&server.log_webhook_url)
                             .json(&WebhookPayload { content: &buf.drain(..end).collect::<String>(), username: &server.name, avatar_url: &server.avatar_url })
-                            .send() {
+                            .send()
+                            .await {
                             Ok(response) => {
                                 if response.status().is_client_error() || response.status().is_server_error() {
                                     eprintln!("Failed to send message: {}", response.status());
