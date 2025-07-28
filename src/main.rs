@@ -2,6 +2,7 @@ use notify::{
     event::ModifyKind,
     recommended_watcher, 
     Event, 
+    EventKind,
     RecursiveMode, 
     Watcher,
 };
@@ -31,7 +32,7 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 struct WebhookPayload<'a> {
-    content: &'a str,
+    content: &'a String,
     username: Option<&'a String>,
     avatar_url: Option<&'a String>,
 }
@@ -74,12 +75,9 @@ fn main() {
         }
     };
 
-    match watcher.watch(Path::new(log_file), RecursiveMode::NonRecursive) {
-        Ok(_) => {},
-        Err(e) => {
-            eprintln!("Error setting up watcher: {}", e);
-            return;
-        }
+    if let Err(e) = watcher.watch(Path::new(log_file), RecursiveMode::NonRecursive) {
+        eprintln!("Error setting up watcher: {}", e);
+        return;
     }
 
     let file = match File::open(log_file) {
@@ -98,7 +96,7 @@ fn main() {
     loop {
         match rx.recv() {
             Ok(event_result) => match event_result {
-                Ok(Event { kind: notify::EventKind::Modify(ModifyKind::Data(_)), .. }) => {
+                Ok(Event { kind: EventKind::Modify(ModifyKind::Data(_)), .. }) => {
                     reader.read_to_string(&mut buf).unwrap();
 
                     while buf.len() > 0 {
