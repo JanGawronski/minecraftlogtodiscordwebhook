@@ -8,12 +8,27 @@ use notify::{
 };
 
 use std::{
-    error::Error, fs::{read_to_string, File}, io::{
-        BufRead, BufReader, Read, Seek, SeekFrom
-    }, path::Path, sync::mpsc::channel, thread, time::Duration
+    error::Error,
+    fs::{
+        read_to_string,
+        File
+    }, 
+    io::{
+        BufReader,
+        Read,
+        Seek,
+        SeekFrom
+    },
+    path::Path,
+    sync::mpsc::channel,
+    time::Duration,
 };
 
 use reqwest::blocking::Client;
+
+use regex::Regex;
+
+use tokio::time::sleep;
 
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +79,8 @@ async fn main() {
 async fn main_loop(server: Server) {
     let client = Client::new();
 
+    let regex = Regex::new(r"<(?P<nick>.+)>(?P<message>.*)").expect("Failed to compile regex");
+
     let (tx, rx) = channel();
 
     let mut watcher = match recommended_watcher(tx) {
@@ -88,15 +105,31 @@ async fn main_loop(server: Server) {
     };
     
     let mut reader = BufReader::new(file);
-    reader.seek(SeekFrom::End(0)).unwrap();
-
-    let mut buf = String::new();
+    reader.seek(SeekFrom::End(0)).unwrap();    
 
     loop {
         match rx.recv() {
             Ok(event_result) => match event_result {
                 Ok(Event { kind: EventKind::Modify(ModifyKind::Data(_)), .. }) => {
+                    let mut buf = String::new();
                     reader.read_to_string(&mut buf).unwrap();
+
+                    for caps in regex.captures_iter(&buf) {
+                        let nick = &caps["nick"];
+                        let message = &caps["message"].trim();
+
+                        match client.post(&server.chat_webhook_url)
+                            .json(&WebhookPayload { content: &message, username: &nick, avatar_url: format!("https://www.mc-heads.net/avatar/{}", &nick).as_str() })
+                            .send() {
+                            Ok(response) => {
+                                if response.status().is_client_error() || response.status().is_server_error() {
+                                    eprintln!("Failed to send message: {}", response.status());
+                                }
+                            },
+                            Err(e) => eprintln!("Error sending message: {}", e),
+                        }
+                        sleep(Duration::from_millis(500)).await;
+                    }
 
                     while buf.len() > 0 {
                         let end = buf.len().min(2000);
@@ -111,7 +144,7 @@ async fn main_loop(server: Server) {
                             },
                             Err(e) => eprintln!("Error sending message: {}", e),
                         }
-                        thread::sleep(Duration::from_secs(1));
+                        sleep(Duration::from_millis(500)).await;
                     }
                 },
                 _ => {},
