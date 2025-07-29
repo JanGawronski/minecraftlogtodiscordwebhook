@@ -83,7 +83,7 @@ async fn main() {
 async fn main_loop(server: Server) {
     let client = Client::new();
 
-    let regex = Regex::new(r"<(?P<nick>.+)>(?P<message>.*)").expect("Failed to compile regex");
+    let regex = Regex::new(r"<(?P<nick>.+?)>(?P<message>[^\n]*)").expect("Failed to compile regex");
 
     let (tx, rx) = channel();
 
