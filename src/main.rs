@@ -66,14 +66,14 @@ async fn main() {
     let config = match Config::from("config.json") {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Error reading config: {}", e);
+            eprintln!("Error reading config: {:?}", e);
             return;
         }
     };
 
-    let handles: Vec<_> = config.servers.into_iter()
+    let handles = config.servers.into_iter()
         .map(|server| tokio::spawn(main_loop(server)))
-        .collect();
+        .collect::<Vec<_>>();
 
     for handle in handles {
         let _ = handle.await;
@@ -90,26 +90,30 @@ async fn main_loop(server: Server) {
     let mut watcher = match recommended_watcher(tx) {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("Error creating watcher: {}", e);
+            eprintln!("Error creating watcher: {:?}", e);
             return;
         }
     };
 
     if let Err(e) = watcher.watch(Path::new(&server.path), RecursiveMode::NonRecursive) {
-        eprintln!("Error setting up watcher: {}", e);
+        eprintln!("Error setting up watcher: {:?}", e);
         return;
     }
 
     let file = match File::open(&server.path) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("Error opening log file: {}", e);
+            eprintln!("Error opening log file: {:?}", e);
             return;
         }
     };
     
     let mut reader = BufReader::new(file);
-    reader.seek(SeekFrom::End(0)).unwrap();    
+
+    if let Err(e) = reader.seek(SeekFrom::End(0)) {
+        eprintln!("Error seeking to end of log file: {:?}", e);
+        return;
+    }
 
     loop {
         match rx.recv() {
@@ -128,10 +132,10 @@ async fn main_loop(server: Server) {
                             .await {
                             Ok(response) => {
                                 if response.status().is_client_error() || response.status().is_server_error() {
-                                    eprintln!("Failed to send message: {}", response.status());
+                                    eprintln!("Failed to send message: {:?}", response.status());
                                 }
                             },
-                            Err(e) => eprintln!("Error sending message: {}", e),
+                            Err(e) => eprintln!("Error sending message: {:?}", e),
                         }
                         sleep(Duration::from_millis(500)).await;
                     }
@@ -145,17 +149,43 @@ async fn main_loop(server: Server) {
                             .await {
                             Ok(response) => {
                                 if response.status().is_client_error() || response.status().is_server_error() {
-                                    eprintln!("Failed to send message: {}", response.status());
+                                    eprintln!("Failed to send message: {:?}", response.status());
                                 }
                             },
-                            Err(e) => eprintln!("Error sending message: {}", e),
+                            Err(e) => eprintln!("Error sending message: {:?}", e),
                         }
                         sleep(Duration::from_millis(500)).await;
                     }
                 },
+                Ok(Event { kind: EventKind::Modify(ModifyKind::Metadata(_)), .. }) => {
+                    if let Err(e) = watcher.unwatch(Path::new(&server.path)) {
+                        eprintln!("Error handling deleted file: {:?}", e);
+                        return;
+                    }               
+
+                    if let Err(e) = watcher.watch(Path::new(&server.path), RecursiveMode::NonRecursive) {
+                        eprintln!("Error setting up watcher: {:?}", e);
+                        return;
+                    }
+
+                    let file = match File::open(&server.path) {
+                        Ok(f) => f,
+                        Err(e) => {
+                            eprintln!("Error opening log file: {:?}", e);
+                            return;
+                        }
+                    };
+                        
+                    reader = BufReader::new(file);
+
+                    if let Err(e) = reader.seek(SeekFrom::End(0)) {
+                        eprintln!("Error seeking to end of log file: {:?}", e);
+                        return;
+                    }
+                },
                 _ => {},
             }
-            Err(e) => println!("watch error: {:?}", e),
+            Err(e) => eprintln!("watch error: {:?}", e),
         }
     }   
 }
